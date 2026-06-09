@@ -1,60 +1,72 @@
 import { create } from "zustand";
 import { Log } from "@/middleware/logging";
+import { fetchNotifications } from "@/api/notificationsApi";
 
-function generateId() {
-  return Math.random().toString(36).slice(2, 10);
+const TYPE_WEIGHT = { Placement: 3, Event: 2, Result: 1 };
+
+function scoreNotification(n) {
+  const weight = TYPE_WEIGHT[n.Type] ?? 0;
+  const recency = new Date(n.Timestamp).getTime() / 1000;
+  return weight * 1_000_000 + recency;
 }
 
 export const useNotificationStore = create((set, get) => ({
   notifications: [],
-  unreadCount: 0,
+  viewedIds: new Set(),
   isLoading: false,
+  error: null,
+  page: 1,
+  limit: 20,
+  activeType: "",
+  priorityTopN: 10,
 
-  addNotification: (n) => {
-    const newNotif = {
-      ...n,
-      id: generateId(),
-      status: "unread",
-      timestamp: new Date().toISOString(),
-    };
+  loadNotifications: async ({ limit, page, notification_type } = {}) => {
+    const state = get();
+    const resolvedLimit = limit ?? state.limit;
+    const resolvedPage = page ?? state.page;
+    const resolvedType = notification_type ?? state.activeType;
+
+    set({ isLoading: true, error: null });
+    await Log("frontend", "info", "store", `Loading notifications page=${resolvedPage}`);
+    try {
+      const data = await fetchNotifications({ limit: resolvedLimit, page: resolvedPage, notification_type: resolvedType });
+      set({
+        notifications: data,
+        isLoading: false,
+        page: resolvedPage,
+        limit: resolvedLimit,
+        activeType: resolvedType,
+      });
+      await Log("frontend", "info", "store", `Loaded ${data.length} notifications`);
+    } catch (err) {
+      set({ error: err.message, isLoading: false });
+      await Log("frontend", "error", "store", `Load failed: ${err.message}`);
+    }
+  },
+
+  markViewed: (id) => {
+    set((state) => {
+      const next = new Set(state.viewedIds);
+      next.add(id);
+      return { viewedIds: next };
+    });
+    Log("frontend", "debug", "store", `Notification ${id} marked as viewed`);
+  },
+
+  markAllViewed: () => {
     set((state) => ({
-      notifications: [newNotif, ...state.notifications],
-      unreadCount: state.unreadCount + 1,
+      viewedIds: new Set(state.notifications.map((n) => n.ID)),
     }));
-    Log("frontend", "info", "state", `New notification added: [${n.severity}] ${n.title}`);
+    Log("frontend", "info", "store", "All notifications marked as viewed");
   },
 
-  markAsRead: (id) => {
-    const notif = get().notifications.find((n) => n.id === id);
-    if (!notif || notif.status === "read") return;
-    set((state) => ({
-      notifications: state.notifications.map((n) => n.id === id ? { ...n, status: "read" } : n),
-      unreadCount: Math.max(0, state.unreadCount - 1),
-    }));
-    Log("frontend", "debug", "state", `Notification ${id} marked as read`);
+  getPriorityNotifications: (topN) => {
+    const { notifications } = get();
+    const scored = notifications.map((n) => ({ ...n, _score: scoreNotification(n) }));
+    scored.sort((a, b) => b._score - a._score);
+    return scored.slice(0, topN ?? get().priorityTopN);
   },
 
-  markAllAsRead: () => {
-    set((state) => ({
-      notifications: state.notifications.map((n) => ({ ...n, status: "read" })),
-      unreadCount: 0,
-    }));
-    Log("frontend", "info", "state", "All notifications marked as read");
-  },
-
-  dismissNotification: (id) => {
-    const notif = get().notifications.find((n) => n.id === id);
-    const wasUnread = notif?.status === "unread";
-    set((state) => ({
-      notifications: state.notifications.filter((n) => n.id !== id),
-      unreadCount: wasUnread ? Math.max(0, state.unreadCount - 1) : state.unreadCount,
-    }));
-    Log("frontend", "debug", "state", `Notification ${id} dismissed`);
-  },
-
-  clearAll: () => {
-    const count = get().notifications.length;
-    set({ notifications: [], unreadCount: 0 });
-    Log("frontend", "info", "state", `All ${count} notifications cleared`);
-  },
+  setPriorityTopN: (n) => set({ priorityTopN: n }),
+  setActiveType: (t) => set({ activeType: t }),
 }));

@@ -1,65 +1,124 @@
-import React, { useEffect, useState } from "react";
-import { Box, Typography, Tabs, Tab, Button, Divider, CircularProgress } from "@mui/material";
-import { DoneAll as DoneAllIcon, DeleteSweep as ClearIcon } from "@mui/icons-material";
-import NotificationItem from "./NotificationItem";
-import { useNotifications } from "@/hooks/useNotifications";
+import React, { useEffect } from "react";
+import {
+  Box, Typography, ToggleButton, ToggleButtonGroup, Button,
+  Paper, Chip, CircularProgress, Alert, Pagination
+} from "@mui/material";
+import { DoneAll as DoneAllIcon, Refresh as RefreshIcon } from "@mui/icons-material";
+import { useNotificationStore } from "@/state/notificationStore";
 import { Log } from "@/middleware/logging";
 
+const TYPE_CONFIG = {
+  "": { label: "All", color: "#1A73E8" },
+  Placement: { label: "💼 Placements", color: "#1565C0" },
+  Event: { label: "📅 Events", color: "#2E7D32" },
+  Result: { label: "📊 Results", color: "#E65100" },
+};
+
+const TYPE_BADGE = {
+  Placement: { bg: "#E3F2FD", color: "#1565C0" },
+  Event: { bg: "#E8F5E9", color: "#2E7D32" },
+  Result: { bg: "#FFF3E0", color: "#E65100" },
+};
+
 export default function NotificationList() {
-  const { notifications, unreadCount, isLoading, markAsRead, markAllAsRead, dismissNotification, clearAll } = useNotifications();
-  const [activeTab, setActiveTab] = useState("all");
+  const { notifications, viewedIds, isLoading, error, activeType, page, loadNotifications, markViewed, markAllViewed, setActiveType } = useNotificationStore();
 
-  useEffect(() => {
-    Log("frontend", "info", "component", `NotificationList rendered: ${notifications.length} total, ${unreadCount} unread`);
-  }, [notifications.length, unreadCount]);
+  const handleTypeChange = (_, newType) => {
+    if (newType === null) return;
+    setActiveType(newType);
+    loadNotifications({ notification_type: newType, page: 1 });
+    Log("frontend", "info", "component", `Filter changed to: ${newType || "all"}`);
+  };
 
-  const filtered = notifications.filter((n) => {
-    if (activeTab === "all") return true;
-    if (activeTab === "unread") return n.status === "unread";
-    return n.severity === activeTab;
-  });
+  const handlePageChange = (_, newPage) => {
+    loadNotifications({ page: newPage });
+  };
+
+  const unviewedCount = notifications.filter((n) => !viewedIds.has(n.ID)).length;
 
   return (
-    <Box>
-      <Box display="flex" alignItems="center" justifyContent="space-between" mb={2}>
-        <Typography variant="h6" fontWeight={700}>
-          Notifications
-          {unreadCount > 0 && (
-            <Box component="span" sx={{ ml: 1, backgroundColor: "#1A73E8", color: "#fff", borderRadius: "12px", px: 1, py: 0.2, fontSize: "0.75rem", fontWeight: 700 }}>
-              {unreadCount}
-            </Box>
+    <Paper elevation={0} sx={{ p: 3, borderRadius: 3, border: "1px solid #E0E0E0", backgroundColor: "#fff" }}>
+      {/* Header */}
+      <Box display="flex" alignItems="center" justifyContent="space-between" mb={2} flexWrap="wrap" gap={1}>
+        <Box display="flex" alignItems="center" gap={1}>
+          <Typography variant="h6" fontWeight={700}>All Notifications</Typography>
+          {unviewedCount > 0 && (
+            <Chip label={`${unviewedCount} new`} size="small" sx={{ backgroundColor: "#E3F2FD", color: "#1565C0", fontWeight: 700 }} />
           )}
-        </Typography>
+        </Box>
         <Box display="flex" gap={1}>
-          {unreadCount > 0 && <Button size="small" startIcon={<DoneAllIcon />} onClick={markAllAsRead} sx={{ color: "#1A73E8" }}>Mark all read</Button>}
-          {notifications.length > 0 && <Button size="small" startIcon={<ClearIcon />} onClick={clearAll} sx={{ color: "#9AA5B4" }}>Clear all</Button>}
+          {unviewedCount > 0 && (
+            <Button size="small" startIcon={<DoneAllIcon />} onClick={markAllViewed} sx={{ color: "#1A73E8" }}>
+              Mark all viewed
+            </Button>
+          )}
+          <Button size="small" startIcon={<RefreshIcon />} onClick={() => loadNotifications()} sx={{ color: "#666" }}>
+            Refresh
+          </Button>
         </Box>
       </Box>
 
-      <Tabs value={activeTab} onChange={(_, v) => setActiveTab(v)} variant="scrollable" scrollButtons="auto" sx={{ mb: 2, "& .MuiTab-root": { minWidth: 70, fontSize: "0.8rem", textTransform: "none" } }}>
-        {["all", "unread", "info", "success", "warning", "error"].map((t) => (
-          <Tab key={t} value={t} label={t === "unread" ? `Unread (${unreadCount})` : t.charAt(0).toUpperCase() + t.slice(1)} />
+      {/* Type Filter */}
+      <ToggleButtonGroup value={activeType} exclusive onChange={handleTypeChange} size="small" sx={{ mb: 2, flexWrap: "wrap" }}>
+        {Object.entries(TYPE_CONFIG).map(([type, cfg]) => (
+          <ToggleButton key={type} value={type} sx={{ textTransform: "none", fontWeight: 600, fontSize: "0.8rem",
+            "&.Mui-selected": { backgroundColor: cfg.color + "18", color: cfg.color, borderColor: cfg.color + "44" } }}>
+            {cfg.label}
+          </ToggleButton>
         ))}
-      </Tabs>
+      </ToggleButtonGroup>
 
-      <Divider sx={{ mb: 2 }} />
+      {/* Error */}
+      {error && <Alert severity="error" sx={{ mb: 2, borderRadius: 2 }}>{error}</Alert>}
 
-      {isLoading && <Box display="flex" justifyContent="center" py={4}><CircularProgress size={32} /></Box>}
+      {/* Loading */}
+      {isLoading && <Box display="flex" justifyContent="center" py={6}><CircularProgress /></Box>}
 
-      {!isLoading && filtered.length === 0 && (
+      {/* Empty state */}
+      {!isLoading && !error && notifications.length === 0 && (
         <Box textAlign="center" py={6}>
-          <Typography variant="body1" color="text.secondary" fontWeight={500}>
-            {activeTab === "unread" ? "All caught up!" : "No notifications here."}
-          </Typography>
-          <Typography variant="body2" color="text.disabled" mt={0.5}>
-            {activeTab === "unread" ? "No unread notifications." : "Add one using the form below."}
-          </Typography>
+          <Typography variant="body1" color="text.secondary" fontWeight={500}>No notifications found.</Typography>
+          <Typography variant="body2" color="text.disabled" mt={0.5}>Try a different filter or refresh.</Typography>
         </Box>
       )}
 
-      {!isLoading && filtered.map((n) => (
-        <NotificationItem key={n.id} notification={n} onMarkAsRead={markAsRead} onDismiss={dismissNotification} />
-      ))}
-    </Box>
+      {/* Notification Items */}
+      {!isLoading && notifications.map((n) => {
+        const isNew = !viewedIds.has(n.ID);
+        const badge = TYPE_BADGE[n.Type] ?? { bg: "#F5F5F5", color: "#555" };
+        return (
+          <Box key={n.ID} onClick={() => markViewed(n.ID)}
+            sx={{
+              p: 2, mb: 1, borderRadius: 2, cursor: "pointer",
+              border: `1px solid ${isNew ? "#1A73E833" : "#EEEEEE"}`,
+              backgroundColor: isNew ? "#F8FBFF" : "#FAFAFA",
+              transition: "all 0.15s",
+              "&:hover": { backgroundColor: "#F0F4FF", borderColor: "#1A73E855" },
+              position: "relative"
+            }}>
+            {isNew && <Box sx={{ position: "absolute", left: 0, top: 0, bottom: 0, width: 3, backgroundColor: "#1A73E8", borderRadius: "8px 0 0 8px" }} />}
+            <Box display="flex" alignItems="flex-start" gap={1.5} pl={isNew ? 1 : 0}>
+              <Box flex={1}>
+                <Box display="flex" alignItems="center" gap={1} mb={0.5} flexWrap="wrap">
+                  <Chip label={n.Type} size="small" sx={{ backgroundColor: badge.bg, color: badge.color, fontWeight: 700, fontSize: "0.7rem", height: 20 }} />
+                  {isNew && <Chip label="NEW" size="small" sx={{ backgroundColor: "#E3F2FD", color: "#1565C0", fontWeight: 700, fontSize: "0.65rem", height: 18 }} />}
+                </Box>
+                <Typography variant="body2" fontWeight={isNew ? 600 : 400} sx={{ color: "#1A1A2E" }}>{n.Message}</Typography>
+                <Typography variant="caption" color="text.disabled" mt={0.3} display="block">
+                  {new Date(n.Timestamp).toLocaleString()}
+                </Typography>
+              </Box>
+            </Box>
+          </Box>
+        );
+      })}
+
+      {/* Pagination */}
+      {!isLoading && notifications.length > 0 && (
+        <Box display="flex" justifyContent="center" mt={3}>
+          <Pagination count={10} page={page} onChange={handlePageChange} color="primary" size="small" />
+        </Box>
+      )}
+    </Paper>
   );
 }
